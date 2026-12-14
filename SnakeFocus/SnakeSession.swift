@@ -6,7 +6,6 @@ enum SnakeSpeed: String, CaseIterable, Identifiable, Sendable {
     case zen
     case calm
     case steady
-    case flow
 
     var id: String { rawValue }
 
@@ -15,7 +14,6 @@ enum SnakeSpeed: String, CaseIterable, Identifiable, Sendable {
         case .zen: return "禅意"
         case .calm: return "舒缓"
         case .steady: return "适中"
-        case .flow: return "激进"
         }
     }
 
@@ -24,7 +22,6 @@ enum SnakeSpeed: String, CaseIterable, Identifiable, Sendable {
         case .zen: return 4
         case .calm: return 6
         case .steady: return 10
-        case .flow: return 16
         }
     }
 
@@ -41,40 +38,43 @@ enum SnakeSessionStage: Equatable, Sendable {
 /// completed logical move independently of this fixed-step scheduler.
 @MainActor
 final class SnakeSession: ObservableObject {
+    private static let immersionDelay: TimeInterval = 5
+
     @Published private(set) var stage: SnakeSessionStage = .setup
-    @Published private(set) var selectedMap: SnakeMap = .meadow
+    @Published private(set) var selectedMap: SnakeMap = .fullScreen
     @Published private(set) var selectedSpeed: SnakeSpeed = .calm
-    @Published private(set) var selectedAppearance: SnakeAppearance = .classic
     @Published private(set) var showsRestartConfirmation = false
     @Published private(set) var engine: SnakeEngine
     @Published private(set) var previousSnake: [GridCell]
     @Published private(set) var elapsedSeconds: TimeInterval = 0
     @Published private(set) var isPaused = false
     @Published private(set) var isInBackground = false
-    @Published private(set) var movementBeganAt = Date()
     @Published private(set) var movementBeganAtElapsed: TimeInterval = 0
     @Published private(set) var moveDuration: Double = SnakeSpeed.calm.interval
     @Published private var lastInteractionAtElapsed: TimeInterval = 0
     var speed: SnakeSpeed { selectedSpeed }
     private var isPlaying: Bool { stage == .playing && !isPaused && !showsRestartConfirmation }
     var isRunning: Bool { isPlaying && !isInBackground }
-    var isImmersed: Bool { isPlaying && elapsedSeconds - lastInteractionAtElapsed >= 30 }
+    var isImmersed: Bool {
+        hasEnded ? filledWhileImmersed : isPlaying && elapsedSeconds - lastInteractionAtElapsed >= Self.immersionDelay
+    }
     var hasEnded: Bool { stage == .finished }
     var occupancy: Double { Double(engine.snake.count) / Double(engine.configuration.cellCount) }
 
     private let clock = ContinuousClock()
     private var activeStartedAt: ContinuousClock.Instant?
     private var elapsedBeforeActiveSegment: TimeInterval = 0
+    private var entryDuration: TimeInterval?
     private var loop: Task<Void, Never>?
     private var loopGeneration: UInt64 = 0
     private var restartWasRunning = false
+    private var filledWhileImmersed = false
     private let screenAwakeToken = UUID()
     private var holdsScreenAwake = false
 
     init() {
-        var initialMap = SnakeMap.meadow
+        var initialMap = SnakeMap.fullScreen
         var initialSpeed = SnakeSpeed.calm
-        var initialAppearance = SnakeAppearance.classic
         #if DEBUG
         let arguments = ProcessInfo.processInfo.arguments
         if let argument = arguments.first(where: { $0.hasPrefix("--snake-map=") }),
@@ -85,15 +85,24 @@ final class SnakeSession: ObservableObject {
            let speed = SnakeSpeed(rawValue: String(argument.dropFirst("--snake-speed=".count))) {
             initialSpeed = speed
         }
-        if let argument = arguments.first(where: { $0.hasPrefix("--snake-appearance=") }),
-           let appearance = SnakeAppearance(rawValue: String(argument.dropFirst("--snake-appearance=".count))) {
-            initialAppearance = appearance
-        }
         #endif
         selectedMap = initialMap
         selectedSpeed = initialSpeed
-        selectedAppearance = initialAppearance
-        var initial = SnakeEngine(configuration: initialMap.configuration)
+        var initialConfiguration = initialMap.configuration
+        if initialMap == .fullScreen && UIDevice.current.userInterfaceIdiom == .pad {
+            initialConfiguration = SnakeFullScreenLayout(viewport: .zero, isTablet: true).configuration
+            #if DEBUG
+            // Match explicit screenshot previews to their measured window.
+            // Normal games always measure the live window at Begin.
+            if let argument = arguments.first(where: { $0.hasPrefix("--snake-preview-columns=") }),
+               let columns = Int(argument.dropFirst("--snake-preview-columns=".count)),
+               (8...32).contains(columns), columns.isMultiple(of: 2) {
+                initialConfiguration = SnakeConfiguration(columns: columns, rows: 32,
+                                                         wrapsHorizontally: false, wrapsVertically: false)
+            }
+            #endif
+        }
+        var initial = SnakeEngine(configuration: initialConfiguration)
         #if DEBUG
         // Only explicit Debug previews bypass setup. Release builds ignore all
         // launch arguments and always wait for the user's Begin action.
@@ -104,7 +113,7 @@ final class SnakeSession: ObservableObject {
         let preview = !arguments.contains("--snake-preview-setup")
             && (arguments.contains("--snake-preview-filled") || nearFull || stopsBeforeLastBite || midpoint || shape)
         if preview {
-            initial = SnakeEngine(configuration: initialMap.configuration, seed: 42)
+            initial = SnakeEngine(configuration: initialConfiguration, seed: 42)
             let fillCompletely = arguments.contains("--snake-preview-filled")
             let target = fillCompletely ? initial.configuration.cellCount
                 : (stopsBeforeLastBite ? initial.configuration.cellCount - 1
@@ -125,6 +134,12 @@ final class SnakeSession: ObservableObject {
         if preview {
             stage = initial.phase == .playing ? .playing : .finished
             isPaused = stage == .playing && arguments.contains("--snake-preview-static")
+            if arguments.contains("--snake-preview-immersive") {
+                elapsedSeconds = Self.immersionDelay
+                elapsedBeforeActiveSegment = elapsedSeconds
+                movementBeganAtElapsed = elapsedSeconds
+                filledWhileImmersed = initial.phase == .filled
+            }
             startRunning()
         }
         #endif
@@ -150,14 +165,10 @@ final class SnakeSession: ObservableObject {
         moveDuration = speed.interval
     }
 
-    func selectAppearance(_ appearance: SnakeAppearance) {
-        guard stage == .setup else { return }
-        selectedAppearance = appearance
-    }
-
-    func begin() {
+    func begin(fullScreenConfiguration: SnakeConfiguration? = nil, entryEdge: SnakeEntryEdge = .left) {
         guard stage == .setup, !showsRestartConfirmation else { return }
-        prepareGame()
+        prepareGame(fullScreenConfiguration: fullScreenConfiguration, entryEdge: entryEdge)
+        entryDuration = Double(engine.snake.count) * speed.interval
         stage = .playing
         startRunning()
     }
@@ -235,15 +246,20 @@ final class SnakeSession: ObservableObject {
         synchronizeScreenAwake()
     }
 
-    private func prepareGame() {
+    private func prepareGame(fullScreenConfiguration: SnakeConfiguration? = nil, entryEdge: SnakeEntryEdge = .left) {
         cancelLoop()
         activeStartedAt = nil
         elapsedBeforeActiveSegment = 0
+        entryDuration = nil
         elapsedSeconds = 0
         lastInteractionAtElapsed = 0
-        engine = SnakeEngine(configuration: selectedMap.configuration)
+        filledWhileImmersed = false
+        let configuration = selectedMap == .fullScreen
+            ? (fullScreenConfiguration ?? SnakeFullScreenLayout(viewport: .zero,
+                isTablet: UIDevice.current.userInterfaceIdiom == .pad, cutout: .island).configuration)
+            : selectedMap.configuration
+        engine = SnakeEngine(configuration: configuration, entryEdge: selectedMap == .fullScreen ? entryEdge : .left)
         previousSnake = engine.snake
-        movementBeganAt = Date()
         movementBeganAtElapsed = 0
         moveDuration = speed.interval
         isPaused = false
@@ -254,7 +270,6 @@ final class SnakeSession: ObservableObject {
         isInBackground = false
         // Never interpolate across an interruption or replay background ticks.
         previousSnake = engine.snake
-        movementBeganAt = Date()
         movementBeganAtElapsed = elapsedSeconds
         startRunning()
     }
@@ -274,20 +289,40 @@ final class SnakeSession: ObservableObject {
         isRunning ? currentElapsedTime() : elapsedSeconds
     }
 
+    /// The opening stroke uses the same foreground clock as regular movement.
+    /// Only Begin sets a duration, so previews and setup never replay the entry.
+    func entryProgress(at time: TimeInterval) -> Double? {
+        guard let entryDuration else { return nil }
+        return min(1, max(0, time / entryDuration))
+    }
+
+    /// Publish a tick per incoming cell for Reduce Motion. Anchor each deadline
+    /// to game time so resuming partway through a cell keeps its remaining time.
+    private func nextEntryTick() -> ContinuousClock.Instant? {
+        guard let entryDuration, let activeStartedAt else { return nil }
+        let next = min(entryDuration, (floor(elapsedSeconds / speed.interval) + 1) * speed.interval)
+        return activeStartedAt.advanced(by: .seconds(max(0, next - elapsedBeforeActiveSegment)))
+    }
+
     private func scheduleLoop() {
         cancelLoop()
         guard isRunning else { return }
         let generation = loopGeneration
         let interval = Duration.seconds(speed.interval)
         let clock = clock
+        let firstTick = nextEntryTick() ?? clock.now.advanced(by: interval)
         loop = Task { [weak self] in
-            var nextMove = clock.now.advanced(by: interval)
+            var nextMove = firstTick
             while !Task.isCancelled {
                 do { try await clock.sleep(until: nextMove) } catch { return }
                 guard !Task.isCancelled, let self,
                       self.loopGeneration == generation, self.isRunning else { return }
                 self.advanceOneMove()
                 guard self.isRunning else { return }
+                if let entryTick = self.nextEntryTick() {
+                    nextMove = entryTick
+                    continue
+                }
                 nextMove = nextMove.advanced(by: interval)
                 // Drop missed simulation ticks rather than bursting through
                 // moves after a slow frame, foregrounding, or a debugger stop.
@@ -298,12 +333,16 @@ final class SnakeSession: ObservableObject {
 
     private func advanceOneMove() {
         updateElapsedTime()
+        if let duration = entryDuration {
+            guard elapsedSeconds >= duration else { return }
+            entryDuration = nil
+        }
         previousSnake = engine.snake
-        movementBeganAt = Date()
         movementBeganAtElapsed = elapsedSeconds
         moveDuration = speed.interval
         engine.step()
         guard engine.phase != .playing else { return }
+        filledWhileImmersed = engine.phase == .filled && isImmersed
         stage = .finished
         freezeElapsedTime()
         cancelLoop()

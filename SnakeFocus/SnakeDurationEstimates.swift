@@ -1,8 +1,9 @@
 import Foundation
 
-/// Approximate foreground runtime, derived from seeded production-engine simulations.
-/// The displayed interval is the sampled P10–P90 range, rounded outward to minutes.
+/// Approximate foreground runtime. Reference grids use sampled P10–P90 bounds;
+/// other supported full-screen grids use a wider area-based approximation.
 struct SnakeDurationEstimate: Equatable, Sendable {
+    /// Zero means the requested configuration was extrapolated, not simulated.
     let sampleCount: Int
     let lowerMinutes: Int
     let typicalMinutes: Int
@@ -13,18 +14,18 @@ struct SnakeDurationEstimate: Equatable, Sendable {
 /// Raw steps, deterministic seeds and provenance: Docs/SnakeDurationSimulation.json.
 enum SnakeDurationEstimates {
     static let simulationSchemaVersion = 2
-    static let engineSHA256 = "86b6d4e3a863a7d022222ad837bcab1993dc9dd091dd9b6b0ed60111afd681d3"
+    static let engineSHA256 = "b0a248b9f84fa224dbae0b00fac05901b32d3d8722243325e3176a6665bdd771"
     static let sampleCountPerMap = 256
 
     static func stepQuantiles(for map: SnakeMap) -> (lower: Int, typical: Int, upper: Int, samples: Int) {
         let steps: (lower: Int, typical: Int, upper: Int, samples: Int)
         switch map {
-        case .meadow: steps = (34136, 35768, 37430, 256)
-        case .courtyard: steps = (22232, 23361, 24502, 256)
-        case .doubleBars: steps = (23871, 25034, 26300, 256)
-        case .staggered: steps = (24307, 25676, 26941, 256)
-        case .twinRails: steps = (16367, 17348, 18238, 256)
-        case .channels: steps = (16434, 17197, 18169, 256)
+        case .meadow: steps = (34034, 35844, 37535, 256)
+        case .courtyard: steps = (22283, 23401, 24641, 256)
+        case .fullScreen: steps = (58285, 60630, 62534, 256)
+        case .staggered: steps = (24594, 25557, 26856, 256)
+        case .twinRails: steps = (16328, 17327, 18254, 256)
+        case .channels: steps = (16325, 17240, 18177, 256)
         }
         return steps
     }
@@ -37,6 +38,35 @@ enum SnakeDurationEstimates {
             lowerMinutes: max(1, Int(floor(Double(steps.lower) / movesPerSecond / 60))),
             typicalMinutes: max(1, Int((Double(steps.typical) / movesPerSecond / 60).rounded())),
             upperMinutes: max(1, Int(ceil(Double(steps.upper) / movesPerSecond / 60)))
+        )
+    }
+
+    /// Preserve the recorded samples exactly for reference maps. Full-screen
+    /// window profiles have no independent samples: approximate total moves by
+    /// playable area squared (more growth events and longer food searches),
+    /// then widen the reference bounds by 10% at either end. This is a rough
+    /// sizing estimate, not empirical P10–P90 coverage for the requested grid.
+    static func estimate(for map: SnakeMap, configuration: SnakeConfiguration,
+                         movesPerSecond: Double) -> SnakeDurationEstimate {
+        precondition(movesPerSecond.isFinite && movesPerSecond > 0)
+        if configuration == map.configuration {
+            return estimate(for: map, movesPerSecond: movesPerSecond)
+        }
+        let isWindowProfile = configuration.rows == 32
+            && (8...32).contains(configuration.columns) && configuration.columns.isMultiple(of: 2)
+            && configuration.walls.isEmpty
+            && !configuration.wrapsHorizontally && !configuration.wrapsVertically
+        precondition(map == .fullScreen
+                     && (isWindowProfile || configuration == SnakeMap.fullScreenConfiguration(cutout: .notch)),
+                     "Duration extrapolation only supports known full-screen profiles.")
+        let steps = stepQuantiles(for: .fullScreen)
+        let areaRatio = Double(configuration.cellCount) / Double(SnakeMap.fullScreen.configuration.cellCount)
+        let moveScale = areaRatio * areaRatio
+        return SnakeDurationEstimate(
+            sampleCount: 0,
+            lowerMinutes: max(1, Int(floor(Double(steps.lower) * moveScale * 0.9 / movesPerSecond / 60))),
+            typicalMinutes: max(1, Int((Double(steps.typical) * moveScale / movesPerSecond / 60).rounded())),
+            upperMinutes: max(1, Int(ceil(Double(steps.upper) * moveScale * 1.1 / movesPerSecond / 60)))
         )
     }
 }

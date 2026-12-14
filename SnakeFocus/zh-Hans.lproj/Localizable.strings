@@ -1,7 +1,6 @@
 /* 开局与操作 */
 "app.title" = "SNAKE";
 "setup.map" = "选择地图";
-"setup.style" = "选择蛇形态";
 "setup.speed" = "选择速度";
 "setup.start" = "开始游戏";
 "action.pause" = "暂停";
@@ -13,12 +12,12 @@
 
 /* 应用内隐私说明 */
 "privacy.title" = "隐私协议";
-"privacy.updated" = "SnakeFocus 1.0.1 · 更新日期：2026年11月2日";
+"privacy.updated" = "SnakeFocus 2.3.1 · 更新日期：2026年12月13日";
 "privacy.intro" = "本说明适用于当前版本的 SnakeFocus 应用。你可以离线使用，无需创建账号或提交个人信息。";
 "privacy.data.title" = "应用中的数据处理";
 "privacy.data.body" = "应用不发起网络请求，不向我们或第三方发送个人信息或游戏记录。没有广告、分析 SDK、跨应用追踪或云同步，也不请求位置、通讯录、照片、相机或麦克风权限。";
 "privacy.storage.title" = "本机状态与保存";
-"privacy.storage.body" = "地图、蛇形态与速度选择，以及蛇的位置、食物、得分和本次计时，仅在设备的应用运行内存中处理，用于运行当前会话。应用不建立持久化历史记录，进程结束后不保留这些状态。重开会重置本局；进入后台会暂停游戏与计时。";
+"privacy.storage.body" = "地图与速度选择，以及蛇的位置、食物、得分和本次计时，仅在设备内存中处理，不保存游戏历史。浅色或深色模式的选择仅保存在此设备，可在应用设置中更改。重开会重置本局。进入后台会暂停游戏与计时。";
 "privacy.services.title" = "平台与外部服务";
 "privacy.services.body" = "App Store 下载、商店账号、付款及操作系统服务由 Apple 按其条款和隐私规则处理，与本应用自行收集数据不同。若你另行访问网站或发送支持邮件，相关信息按其公布的处理规则处理；使用本应用不会自动发送邮件。";
 "privacy.choices.title" = "你的选择";
@@ -44,29 +43,26 @@
 "map.meadow.subtitle" = "16 × 24 · 无墙环绕";
 "map.courtyard.title" = "外圈围墙";
 "map.courtyard.subtitle" = "16 × 24 · 单格外圈墙";
-"map.doubleBars.title" = "双横杠墙";
-"map.doubleBars.subtitle" = "16 × 24 · 双横墙与角墙";
+"map.fullScreen.title" = "全屏沉浸";
+"map.fullScreen.subtitle" = "16 × 32 · 屏幕边缘与摄像头避让";
+"map.fullScreen.subtitle.dynamic" = "%d × %d · 屏幕边缘封闭";
 "map.staggered.title" = "交错隔墙";
 "map.staggered.subtitle" = "16 × 24 · 交错横向隔墙";
 "map.twinRails.title" = "双竖围栏";
 "map.twinRails.subtitle" = "16 × 24 · 双竖栏与侧边通道";
 "map.channels.title" = "多层通道";
 "map.channels.subtitle" = "16 × 24 · 多层相连通道";
-"appearance.classic" = "经典";
-"appearance.modern" = "现代";
 "speed.zen" = "禅意";
 "speed.calm" = "舒缓";
 "speed.steady" = "适中";
-"speed.flow" = "激进";
 
 /* VoiceOver 标签与选择状态 */
 "a11y.app" = "自动贪吃蛇";
-"a11y.start" = "按所选地图、蛇形态和速度开始游戏";
+"a11y.start" = "按所选地图和速度开始游戏";
 "a11y.privacy" = "打开隐私协议";
 "a11y.closePrivacy" = "关闭隐私协议并返回开局选择";
 "a11y.selected" = "已选择";
 "a11y.notSelected" = "未选择";
-"a11y.appearance" = "蛇形态，%@";
 "a11y.map" = "地图，%@，%@";
 "a11y.pause" = "暂停游戏与计时";
 "a11y.resume" = "继续游戏与计时";
@@ -84,3 +80,12 @@
 "a11y.boundary.closed" = "四面有墙";
 "a11y.boundary.board" = "%@棋盘";
 "a11y.boundary.walls" = "%@棋盘，含 %d 格墙壁";
+
+/* 水墨外观 */
+"settings.title" = "外观设置";
+"a11y.settings" = "打开外观设置";
+"theme.light" = "浅色模式";
+"theme.dark" = "深色模式";
+"theme.light.detail" = "黑蛇";
+"theme.dark.detail" = "白蛇";
+"theme.a11y" = "%@，%@";

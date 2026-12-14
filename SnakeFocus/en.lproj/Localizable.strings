@@ -1,7 +1,6 @@
 /* Setup and controls */
 "app.title" = "SNAKE";
 "setup.map" = "Choose a map";
-"setup.style" = "Snake style";
 "setup.speed" = "Choose a speed";
 "setup.start" = "Start";
 "action.pause" = "Pause";
@@ -13,12 +12,12 @@
 
 /* In-app privacy policy */
 "privacy.title" = "Privacy Policy";
-"privacy.updated" = "SnakeFocus 1.0.1 · Updated November 2, 2026";
+"privacy.updated" = "SnakeFocus 2.3.1 · Updated December 13, 2026";
 "privacy.intro" = "This policy describes information handling in the current SnakeFocus app. You can use the app offline without an account or submitting personal information.";
 "privacy.data.title" = "Information handled by the app";
 "privacy.data.body" = "The app makes no network requests and does not send personal information or gameplay records to us or third parties. It has no ads, analytics SDKs, cross-app tracking or cloud synchronization, and does not request access to your location, contacts, photos, camera or microphone.";
 "privacy.storage.title" = "On-device state and retention";
-"privacy.storage.body" = "Map, snake style and speed selections, snake positions, food, score and elapsed time are processed in memory on your device to run the current session. The app creates no persistent history. These states are not retained after the app process ends. Restarting resets the round; moving to the background pauses the game and timer.";
+"privacy.storage.body" = "Map and speed selections, snake positions, food, score and elapsed time are processed in memory for the current session. Gameplay history is not saved. Your choice of light or dark mode is saved only on this device. You can change it in the app’s settings. Restarting resets the round. Moving to the background pauses the game and timer.";
 "privacy.services.title" = "Platform and external services";
 "privacy.services.body" = "Apple handles App Store downloads, store accounts, payments and operating-system services under its own terms and privacy rules. Those platform activities are separate from data collection by this app. If you separately visit a website or send a support email, its published information-handling rules apply; using the app does not automatically send a message.";
 "privacy.choices.title" = "Your choices";
@@ -44,29 +43,26 @@
 "map.meadow.subtitle" = "16 × 24 · No walls, wraparound edges";
 "map.courtyard.title" = "Outer Walls";
 "map.courtyard.subtitle" = "16 × 24 · One-cell outer wall";
-"map.doubleBars.title" = "Double Bars";
-"map.doubleBars.subtitle" = "16 × 24 · Two horizontal bars and corner walls";
+"map.fullScreen.title" = "Full Screen";
+"map.fullScreen.subtitle" = "16 × 32 · Screen edges and camera cutout";
+"map.fullScreen.subtitle.dynamic" = "%d × %d · Closed screen edges";
 "map.staggered.title" = "Staggered Walls";
 "map.staggered.subtitle" = "16 × 24 · Staggered horizontal walls";
 "map.twinRails.title" = "Twin Rails";
 "map.twinRails.subtitle" = "16 × 24 · Twin rails and side passages";
 "map.channels.title" = "Channels";
 "map.channels.subtitle" = "16 × 24 · Connected channels";
-"appearance.classic" = "Classic";
-"appearance.modern" = "Modern";
 "speed.zen" = "Zen";
 "speed.calm" = "Calm";
 "speed.steady" = "Steady";
-"speed.flow" = "Brisk";
 
 /* VoiceOver labels and selection values */
 "a11y.app" = "Automatic snake";
-"a11y.start" = "Start with the selected map, snake style and speed";
+"a11y.start" = "Start with the selected map and speed";
 "a11y.privacy" = "Open the privacy policy";
 "a11y.closePrivacy" = "Close the privacy policy and return to setup";
 "a11y.selected" = "Selected";
 "a11y.notSelected" = "Not selected";
-"a11y.appearance" = "Snake style, %@";
 "a11y.map" = "Map, %@, %@";
 "a11y.pause" = "Pause the game and timer";
 "a11y.resume" = "Resume the game and timer";
@@ -84,3 +80,12 @@
 "a11y.boundary.closed" = "board with walls on all sides";
 "a11y.boundary.board" = "%@";
 "a11y.boundary.walls" = "%@, including %d wall cells";
+
+/* Ink appearance */
+"settings.title" = "Appearance";
+"a11y.settings" = "Open appearance settings";
+"theme.light" = "Light";
+"theme.dark" = "Dark";
+"theme.light.detail" = "Black snake";
+"theme.dark.detail" = "White snake";
+"theme.a11y" = "%@, %@";

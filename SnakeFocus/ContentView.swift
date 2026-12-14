@@ -2,14 +2,17 @@ import SwiftUI
 
 struct ContentView: View {
     @StateObject private var session = SnakeSession()
+    @StateObject private var themeStore = SnakeThemeStore()
     @Environment(\.locale) private var locale
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var showsPrivacyPolicy = false
+    @State private var showsThemeSettings = false
     @State private var visibleSafeArea = EdgeInsets()
+    @State private var fullScreenViewport = FullScreenViewport()
     @AccessibilityFocusState private var restartTitleFocused: Bool
-    @AccessibilityFocusState private var privacyTitleFocused: Bool
+    @AccessibilityFocusState private var settingsButtonFocused: Bool
     @AccessibilityFocusState private var privacyButtonFocused: Bool
 
     #if DEBUG
@@ -23,8 +26,69 @@ struct ContentView: View {
 
     private var strings: SnakeStrings { SnakeStrings(locale: locale) }
     private var isImmersed: Bool { session.isImmersed }
+    private var theme: SnakeTheme { themeStore.theme }
+    private var uiPalette: SnakeThemeColors { theme.colors }
+
+    private var hasDialog: Bool { session.showsRestartConfirmation || showsPrivacyPolicy || showsThemeSettings }
 
     var body: some View {
+        Group {
+            if session.selectedMap == .fullScreen && session.stage != .setup {
+                fullScreenGame
+            } else {
+                standardLayout
+            }
+        }
+        .contentShape(Rectangle())
+        .simultaneousGesture(TapGesture().onEnded { session.recordInteraction() },
+                             including: session.isRunning ? .all : .subviews)
+        .disabled(hasDialog)
+        .accessibilityHidden(hasDialog)
+        .background {
+            FullScreenViewportProbe { fullScreenViewport = $0 }
+                .ignoresSafeArea(.container)
+        }
+        .modifier(GamePaper(theme: theme, amount: isImmersed ? 1 : 0))
+        .foregroundStyle(uiPalette.ink)
+        .preferredColorScheme(theme == .dark ? .dark : .light)
+        .statusBarHidden(isImmersed)
+        .persistentSystemOverlays(isImmersed ? .hidden : .automatic)
+        .animation(.easeInOut(duration: reduceMotion ? 0.25 : 1.8), value: isImmersed)
+        .overlay {
+            if isImmersed && !session.hasEnded {
+                Color.clear
+                    .contentShape(Rectangle())
+                    .ignoresSafeArea()
+                    .onTapGesture { session.recordInteraction() }
+                    .accessibilityHidden(true)
+            }
+            if session.showsRestartConfirmation { restartConfirmation }
+            if showsPrivacyPolicy { privacyPolicy }
+            if showsThemeSettings {
+                SnakeThemeSettings(store: themeStore) { showsThemeSettings = false }
+            }
+        }
+        .environment(\.snakeTheme, theme)
+        .onChange(of: showsThemeSettings) { _, shown in
+            settingsButtonFocused = !shown
+        }
+        .onChange(of: session.showsRestartConfirmation) { _, shown in
+            restartTitleFocused = shown
+        }
+        .onChange(of: showsPrivacyPolicy) { _, shown in
+            privacyButtonFocused = !shown
+        }
+        .onChange(of: scenePhase) { _, phase in
+            switch phase {
+            case .active:
+                session.sceneDidBecomeActive()
+            case .inactive, .background: session.sceneDidEnterBackground()
+            @unknown default: session.sceneDidEnterBackground()
+            }
+        }
+    }
+
+    private var standardLayout: some View {
         GeometryReader { geometry in
             // Some devices reclaim safe area when system bars disappear.
             let topGap = max(0, visibleSafeArea.top - geometry.safeAreaInsets.top)
@@ -53,45 +117,9 @@ struct ContentView: View {
                     .padding(.bottom, bottomGap)
                 }
             }
-            .contentShape(Rectangle())
-            .simultaneousGesture(TapGesture().onEnded { session.recordInteraction() },
-                                 including: session.isRunning ? .all : .subviews)
-            .disabled(session.showsRestartConfirmation || showsPrivacyPolicy)
-            .accessibilityHidden(session.showsRestartConfirmation || showsPrivacyPolicy)
         }
         .onGeometryChange(for: EdgeInsets.self, of: \.safeAreaInsets) { insets in
             if !isImmersed { visibleSafeArea = insets }
-        }
-        .modifier(GameImmersion(amount: isImmersed ? 1 : 0))
-        .foregroundStyle(LCD.ink)
-        .preferredColorScheme(.light)
-        .statusBarHidden(isImmersed)
-        .persistentSystemOverlays(isImmersed ? .hidden : .automatic)
-        .animation(.easeInOut(duration: reduceMotion ? 0.25 : 1.8), value: isImmersed)
-        .overlay {
-            if isImmersed {
-                Color.clear
-                    .contentShape(Rectangle())
-                    .ignoresSafeArea()
-                    .onTapGesture { session.recordInteraction() }
-                    .accessibilityHidden(true)
-            }
-            if session.showsRestartConfirmation { restartConfirmation }
-            if showsPrivacyPolicy { privacyPolicy }
-        }
-        .onChange(of: session.showsRestartConfirmation) { _, shown in
-            restartTitleFocused = shown
-        }
-        .onChange(of: showsPrivacyPolicy) { _, shown in
-            privacyTitleFocused = shown
-            privacyButtonFocused = !shown
-        }
-        .onChange(of: scenePhase) { _, phase in
-            switch phase {
-            case .active: session.sceneDidBecomeActive()
-            case .inactive, .background: session.sceneDidEnterBackground()
-            @unknown default: session.sceneDidEnterBackground()
-            }
         }
     }
 
@@ -101,9 +129,20 @@ struct ContentView: View {
                 .accessibilityLabel(strings.text("a11y.app"))
             Spacer()
             if session.stage == .setup {
+                Button { showsThemeSettings = true } label: {
+                    Image(systemName: "gearshape")
+                        .font(.system(size: 19, weight: .regular))
+                        .foregroundStyle(uiPalette.ink.opacity(0.65))
+                        .frame(width: 44, height: 44)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(strings.text("a11y.settings"))
+                .accessibilityIdentifier("setup.settings")
+                .accessibilityFocused($settingsButtonFocused)
                 Button { showsPrivacyPolicy = true } label: {
-                    PixelLockIcon()
-                        .foregroundStyle(LCD.ink.opacity(0.65))
+                    PixelIcon(symbol: .lock)
+                        .foregroundStyle(uiPalette.ink.opacity(0.65))
                         .frame(width: 44, height: 44)
                         .contentShape(Rectangle())
                 }
@@ -120,9 +159,11 @@ struct ContentView: View {
         let contentWidth = max(0, min(size.width, 660) - 40)
         let sectionGap: CGFloat = size.height < 700 ? 14 : 18
         let maximumThumbnailHeight = min(240, floor(max(0, contentWidth - 24) / 3 * 1.5))
-        // Four columns only when every translated label and estimate has room.
-        let speedColumnCount = contentWidth >= 334 && !dynamicTypeSize.isAccessibilitySize ? 4 : 2
-        let reservedHeight: CGFloat = 364 + sectionGap * 4 + (speedColumnCount == 2 ? 90 : 0)
+        // Three columns fit down to a 320-point phone. Narrower windows
+        // and accessibility sizes use a single column with no orphan choice.
+        let stacked = contentWidth < 272 || dynamicTypeSize.isAccessibilitySize
+        let speedColumnCount = stacked ? 1 : SnakeSpeed.allCases.count
+        let reservedHeight: CGFloat = 278 + sectionGap * 3 + (stacked ? 180 : 0)
         let thumbnailHeight = min(maximumThumbnailHeight, max(108, floor((size.height - reservedHeight) / 2)))
         return VStack(alignment: .leading, spacing: 0) {
             header
@@ -139,14 +180,6 @@ struct ContentView: View {
             Spacer(minLength: sectionGap)
 
             VStack(alignment: .leading, spacing: 12) {
-                PixelLabel(text: strings.text("setup.style"), size: 18)
-                HStack(spacing: 10) {
-                    ForEach(SnakeAppearance.allCases) { appearance in appearanceChoice(appearance) }
-                }
-            }
-            Spacer(minLength: sectionGap)
-
-            VStack(alignment: .leading, spacing: 12) {
                 PixelLabel(text: strings.text("setup.speed"), size: 18)
                 LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 10), count: speedColumnCount), spacing: 10) {
                     ForEach(SnakeSpeed.allCases) { speed in speedChoice(speed) }
@@ -154,41 +187,34 @@ struct ContentView: View {
             }
             Spacer(minLength: sectionGap)
 
-            Button { session.begin() } label: {
+            Button {
+                session.begin(fullScreenConfiguration: fullScreenViewport.configuration,
+                              entryEdge: fullScreenViewport.entryEdge(in: fullScreenViewport.windowSize))
+            } label: {
                 PixelControlLabel(text: strings.text("setup.start"), size: 24)
                     .frame(minHeight: 56)
             }
-            .buttonStyle(PixelButtonStyle(emphasized: true))
+            .buttonStyle(PixelButtonStyle(appearance: .outlined))
             .accessibilityLabel(strings.text("a11y.start"))
             .accessibilityIdentifier("setup.start")
         }
     }
 
-    private func appearanceChoice(_ appearance: SnakeAppearance) -> some View {
-        let selected = appearance == session.selectedAppearance
-        return Button { session.selectAppearance(appearance) } label: {
-            PixelControlLabel(text: strings.text("appearance.\(appearance.rawValue)"), size: 18)
-                .frame(maxWidth: .infinity, minHeight: 52)
-        }
-        .buttonStyle(PixelChoiceStyle(selected: selected))
-        .accessibilityLabel(strings.format("a11y.appearance", strings.text("appearance.\(appearance.rawValue)")))
-        .accessibilityIdentifier("appearance.\(appearance.rawValue)")
-        .accessibilityValue(strings.text(selected ? "a11y.selected" : "a11y.notSelected"))
-        .accessibilityAddTraits(selected ? .isSelected : [])
-    }
-
     private func mapChoice(_ map: SnakeMap, height: CGFloat) -> some View {
         let selected = map == session.selectedMap
-        let configuration = map.configuration
+        let configuration = configuration(for: map)
+        let subtitle = map == .fullScreen
+            ? strings.format("map.fullScreen.subtitle.dynamic", configuration.columns, configuration.rows)
+            : strings.text("map.\(map.rawValue).subtitle")
         return Button { session.selectMap(map) } label: {
+            // Let the grid size each preview. Device proportions only apply in play.
             PixelMapThumbnail(configuration: configuration)
-                .aspectRatio(CGFloat(configuration.columns) / CGFloat(configuration.rows), contentMode: .fit)
                 .padding(7)
                 .frame(maxWidth: .infinity)
                 .frame(height: height)
         }
-        .buttonStyle(PixelMapChoiceStyle(selected: selected))
-        .accessibilityLabel(strings.format("a11y.map", strings.text("map.\(map.rawValue).title"), strings.text("map.\(map.rawValue).subtitle")))
+        .buttonStyle(PixelChoiceStyle(selected: selected))
+        .accessibilityLabel(strings.format("a11y.map", strings.text("map.\(map.rawValue).title"), subtitle))
         .accessibilityIdentifier("map.\(map.rawValue)")
         .accessibilityValue(strings.text(selected ? "a11y.selected" : "a11y.notSelected"))
         .accessibilityAddTraits(selected ? .isSelected : [])
@@ -196,7 +222,9 @@ struct ContentView: View {
 
     private func speedChoice(_ speed: SnakeSpeed) -> some View {
         let selected = speed == session.selectedSpeed
-        let estimate = SnakeDurationEstimates.estimate(for: session.selectedMap, movesPerSecond: speed.movesPerSecond)
+        let estimate = SnakeDurationEstimates.estimate(for: session.selectedMap,
+                                                     configuration: configuration(for: session.selectedMap),
+                                                     movesPerSecond: speed.movesPerSecond)
         return Button { session.selectSpeed(speed) } label: {
             VStack(spacing: 8) {
                 PixelControlLabel(text: strings.text("speed.\(speed.rawValue)"), size: 18)
@@ -213,6 +241,10 @@ struct ContentView: View {
         .accessibilityAddTraits(selected ? .isSelected : [])
     }
 
+    private func configuration(for map: SnakeMap) -> SnakeConfiguration {
+        map == .fullScreen ? fullScreenViewport.configuration : map.configuration
+    }
+
     private func game(in size: CGSize) -> some View {
         let configuration = session.engine.configuration
         let ratio = CGFloat(configuration.columns) / CGFloat(configuration.rows)
@@ -223,24 +255,59 @@ struct ContentView: View {
                 .modifier(GameChrome(hidden: isImmersed))
             board(width: width)
                 .frame(maxWidth: .infinity)
-            if !session.hasEnded {
-                HStack(spacing: 14) {
-                    Button { session.togglePause() } label: {
-                        PixelControlLabel(text: strings.text(session.isPaused ? "action.resume" : "action.pause"), size: 24)
-                    }
-                    .accessibilityLabel(strings.text(session.isPaused ? "a11y.resume" : "a11y.pause"))
-                    .accessibilityIdentifier("game.pause")
-                    Button { session.requestRestart() } label: {
-                        PixelControlLabel(text: strings.text("action.restart"), size: 24)
-                    }
-                    .accessibilityLabel(strings.text("a11y.restart"))
-                    .accessibilityIdentifier("game.restart")
-                }
-                .buttonStyle(PixelButtonStyle())
-                .padding(.bottom, 3)
-                .modifier(GameChrome(hidden: isImmersed))
+            if !session.hasEnded || isImmersed {
+                gameControls.modifier(GameChrome(hidden: isImmersed))
             }
         }
+    }
+
+    private var fullScreenGame: some View {
+        ZStack {
+            GeometryReader { geometry in
+                let size = fullScreenViewport.boardSize(in: geometry.size, configuration: session.engine.configuration)
+                boardSurface
+                    .frame(width: size.width, height: size.height)
+                    .rotationEffect(fullScreenViewport.rotation(in: geometry.size))
+                    .frame(width: geometry.size.width, height: geometry.size.height)
+            }
+            .ignoresSafeArea(.container)
+
+            if !isImmersed {
+                VStack(spacing: 0) {
+                    VStack(spacing: 8) {
+                        header
+                        scoreLine
+                    }
+                    .padding(8)
+                    Spacer(minLength: 0)
+                    if !session.hasEnded {
+                        gameControls.frame(maxWidth: fullScreenViewport.isTablet ? 480 : .infinity)
+                    }
+                }
+                .frame(maxWidth: fullScreenViewport.isTablet ? 900 : 480)
+                .padding(fullScreenViewport.isTablet && fullScreenViewport.windowSize.width >= 600 ? 24 : 16)
+                .zIndex(1)
+                .transition(.opacity)
+            }
+        }
+        .overlay { roundOverlay }
+    }
+
+    private var gameControls: some View {
+        HStack(spacing: 14) {
+            Button { session.togglePause() } label: {
+                PixelControlLabel(text: strings.text(session.isPaused ? "action.resume" : "action.pause"), size: 24)
+            }
+            .accessibilityLabel(strings.text(session.isPaused ? "a11y.resume" : "a11y.pause"))
+            .accessibilityIdentifier("game.pause")
+            Button { session.requestRestart() } label: {
+                PixelControlLabel(text: strings.text("action.restart"), size: 24)
+            }
+            .accessibilityLabel(strings.text("a11y.restart"))
+            .accessibilityIdentifier("game.restart")
+        }
+        .buttonStyle(PixelButtonStyle())
+        .padding(.bottom, 3)
     }
 
     private var scoreLine: some View {
@@ -263,37 +330,48 @@ struct ContentView: View {
     }
 
     private func board(width: CGFloat) -> some View {
-        TimelineView(.animation(minimumInterval: 1 / 24, paused: !session.isRunning || reduceMotion)) { timeline in
+        boardSurface
+            .frame(width: width, height: width * CGFloat(session.engine.configuration.rows) / CGFloat(session.engine.configuration.columns))
+            .overlay { roundOverlay }
+            .padding(5)
+            .overlay { PixelBoardOutline().opacity(isImmersed ? 0 : 1) }
+    }
+
+    private var boardSurface: some View {
+        TimelineView(.animation(minimumInterval: 1 / 60, paused: !session.isRunning || reduceMotion)) { timeline in
             let time = session.animationTime(at: timeline.date)
             let progress = session.hasEnded ? 1 : min(1, max(0, (time - session.movementBeganAtElapsed) / session.moveDuration))
             RetroBoard(engine: session.engine, previousSnake: session.previousSnake,
-                       progress: progress, time: time, appearance: session.selectedAppearance,
-                       reduceMotion: reduceMotion)
+                       progress: progress, time: time,
+                       entryProgress: session.entryProgress(at: time),
+                       reduceMotion: reduceMotion, showsWalls: session.selectedMap != .fullScreen)
         }
-        .frame(width: width, height: width * CGFloat(session.engine.configuration.rows) / CGFloat(session.engine.configuration.columns))
-        .overlay {
-            if session.hasEnded {
-                endCard.padding(18)
-            } else if session.isPaused {
-                PixelLabel(text: strings.text("game.paused"), size: 24)
-                    .padding(20)
-                    .background(LCD.paper)
-                    .overlay { Rectangle().strokeBorder(LCD.ink, lineWidth: 2) }
-                    .accessibilityLabel(strings.text("a11y.paused"))
-            }
-        }
-        .padding(5)
-        .overlay { PixelBoardOutline() }
+        .accessibilityIdentifier("game.board")
         .accessibilityActions {
-            if isImmersed {
+            if isImmersed && !session.hasEnded {
                 Button(strings.text("a11y.showControls")) { session.recordInteraction() }
             }
         }
     }
 
+    @ViewBuilder private var roundOverlay: some View {
+        if session.hasEnded {
+            endCard.padding(18)
+        } else if session.isPaused {
+            PixelLabel(text: strings.text("game.paused"), size: 24)
+                .padding(20)
+                .background(uiPalette.background)
+                .overlay { Rectangle().strokeBorder(uiPalette.ink, lineWidth: 2) }
+                .accessibilityLabel(strings.text("a11y.paused"))
+        }
+    }
+
     private var endCard: some View {
-        VStack(spacing: 17) {
+        let paper = uiPalette.background
+        let ink = uiPalette.ink
+        return VStack(spacing: 17) {
             PixelControlLabel(text: strings.text(session.engine.phase == .filled ? "game.clear" : "game.over"), size: 24)
+                .accessibilityAddTraits(.isHeader)
             PixelControlLabel(text: strings.text("rest.title"), size: 24)
             PixelLabel(text: strings.format("rest.message", timeText), size: 12)
                 .multilineTextAlignment(.center)
@@ -308,14 +386,15 @@ struct ContentView: View {
         .padding(.horizontal, 16)
         .padding(.vertical, 25)
         .frame(maxWidth: 280)
-        .background(LCD.paper)
-        .overlay { Rectangle().strokeBorder(LCD.ink, lineWidth: 2) }
+        .foregroundStyle(ink)
+        .background(paper)
+        .overlay { Rectangle().strokeBorder(ink, lineWidth: 2) }
         .accessibilityElement(children: .contain)
     }
 
     private var restartConfirmation: some View {
         ZStack {
-            LCD.paper.opacity(0.86).ignoresSafeArea()
+            uiPalette.background.opacity(0.86).ignoresSafeArea()
                 .contentShape(Rectangle())
                 .onTapGesture { }
             VStack(spacing: 20) {
@@ -333,72 +412,39 @@ struct ContentView: View {
                     Button { session.confirmRestart() } label: {
                         PixelControlLabel(text: strings.text("action.confirmRestart"), size: 18)
                     }
-                    .buttonStyle(PixelButtonStyle(emphasized: true))
+                    .buttonStyle(PixelButtonStyle(appearance: .emphasized))
                     .accessibilityIdentifier("restart.confirm")
                 }
             }
             .padding(22)
             .frame(maxWidth: 330)
-            .background(LCD.paper)
-            .overlay { Rectangle().strokeBorder(LCD.ink, lineWidth: 2) }
-            .background { Rectangle().fill(LCD.ink).offset(x: 5, y: 5) }
+            .background(uiPalette.background)
+            .overlay { Rectangle().strokeBorder(uiPalette.ink, lineWidth: 2) }
+            .background { Rectangle().fill(uiPalette.ink).offset(x: 5, y: 5) }
             .padding(24)
             .accessibilityElement(children: .contain)
         }
     }
 
     private var privacyPolicy: some View {
-        GeometryReader { geometry in
-            ZStack {
-                LCD.paper.opacity(0.86)
-                    .ignoresSafeArea()
-                    .contentShape(Rectangle())
-                    .onTapGesture { showsPrivacyPolicy = false }
-                    .accessibilityHidden(true)
-
-                VStack(alignment: .leading, spacing: 16) {
-                    HStack(alignment: .top, spacing: 12) {
-                        PixelLabel(text: strings.text("privacy.title"), size: 24)
-                            .accessibilityAddTraits(.isHeader)
-                            .accessibilityFocused($privacyTitleFocused)
-                            .accessibilityIdentifier("privacy.title")
-                        Spacer(minLength: 0)
-                        Button { showsPrivacyPolicy = false } label: {
-                            PixelControlLabel(text: strings.text("action.close"), size: 18)
-                        }
-                        .buttonStyle(PixelButtonStyle())
-                        .frame(width: 84)
-                        .accessibilityLabel(strings.text("a11y.closePrivacy"))
-                        .accessibilityIdentifier("privacy.close")
-                    }
-
-                    ScrollView {
-                        VStack(alignment: .leading, spacing: 20) {
-                            PixelLabel(text: strings.text("privacy.updated"), size: 12)
-                            PixelLabel(text: strings.text("privacy.intro"), size: 16)
-                            privacySection(title: "privacy.data.title", body: "privacy.data.body")
-                            privacySection(title: "privacy.storage.title", body: "privacy.storage.body")
-                            privacySection(title: "privacy.services.title", body: "privacy.services.body")
-                            privacySection(title: "privacy.choices.title", body: "privacy.choices.body")
-                            privacySection(title: "privacy.updates.title", body: "privacy.updates.body")
-                        }
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .padding(.trailing, 8)
-                    }
-                    .accessibilityIdentifier("privacy.content")
+        PixelDialog(title: strings.text("privacy.title"), id: "privacy",
+                    closeLabel: strings.text("a11y.closePrivacy"), maximumWidth: 560,
+                    dismiss: { showsPrivacyPolicy = false }) {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 20) {
+                    PixelLabel(text: strings.text("privacy.updated"), size: 12)
+                    PixelLabel(text: strings.text("privacy.intro"), size: 16)
+                    privacySection(title: "privacy.data.title", body: "privacy.data.body")
+                    privacySection(title: "privacy.storage.title", body: "privacy.storage.body")
+                    privacySection(title: "privacy.services.title", body: "privacy.services.body")
+                    privacySection(title: "privacy.choices.title", body: "privacy.choices.body")
+                    privacySection(title: "privacy.updates.title", body: "privacy.updates.body")
                 }
-                .padding(20)
-                .frame(maxWidth: 560)
-                .frame(height: min(680, max(0, geometry.size.height - 48)))
-                .background(LCD.paper)
-                .overlay { Rectangle().strokeBorder(LCD.ink, lineWidth: 2) }
-                .background { Rectangle().fill(LCD.ink).offset(x: 5, y: 5) }
-                .padding(.horizontal, 24)
-                .accessibilityElement(children: .contain)
-                .accessibilityAddTraits(.isModal)
-                .accessibilityAction(.escape) { showsPrivacyPolicy = false }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.trailing, 8)
             }
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .frame(maxHeight: 580)
+            .accessibilityIdentifier("privacy.content")
         }
     }
 
@@ -419,18 +465,21 @@ struct ContentView: View {
 
 }
 
-private struct GameChrome: ViewModifier {
-    let hidden: Bool
+private struct ImmersionAmount: EnvironmentKey {
+    static let defaultValue = 0.0
+}
 
-    func body(content: Content) -> some View {
-        content
-            .opacity(hidden ? 0 : 1)
-            .allowsHitTesting(!hidden)
-            .accessibilityHidden(hidden)
+private extension EnvironmentValues {
+    var immersionAmount: Double {
+        get { self[ImmersionAmount.self] }
+        set { self[ImmersionAmount.self] = newValue }
     }
 }
 
-private struct GameImmersion: ViewModifier, Animatable {
+/// Share one fade between the moving canvas and all space around the board,
+/// including the safe areas and any letterboxing after a device rotation.
+private struct GamePaper: ViewModifier, Animatable {
+    let theme: SnakeTheme
     var amount: Double
 
     nonisolated var animatableData: Double {
@@ -439,10 +488,28 @@ private struct GameImmersion: ViewModifier, Animatable {
     }
 
     func body(content: Content) -> some View {
-        let palette = LCD.GamePalette(immersion: amount)
         content
-            .environment(\.gamePalette, palette)
-            .background(palette.background.ignoresSafeArea())
+            .environment(\.immersionAmount, amount)
+            .background {
+                ZStack {
+                    Color.black
+                    if amount < 1 {
+                        SnakeThemeSurface(theme: theme).opacity(1 - amount).transition(.identity)
+                    }
+                }
+                .ignoresSafeArea()
+            }
+    }
+}
+
+private struct GameChrome: ViewModifier {
+    let hidden: Bool
+
+    func body(content: Content) -> some View {
+        content
+            .opacity(hidden ? 0 : 1)
+            .allowsHitTesting(!hidden)
+            .accessibilityHidden(hidden)
     }
 }
 
@@ -459,7 +526,7 @@ private struct PixelText: View {
                     for x in 0..<5 where row & (1 << (4 - x)) != 0 {
                         let rect = CGRect(x: CGFloat(column * 6 + x) * pixel, y: CGFloat(y) * pixel,
                                           width: pixel, height: pixel)
-                        context.fill(Path(rect), with: .color(LCD.ink))
+                        context.fill(Path(rect), with: .foreground)
                     }
                 }
             }
@@ -490,52 +557,30 @@ private struct RetroBoard: View {
     let previousSnake: [GridCell]
     let progress: Double
     let time: Double
-    let appearance: SnakeAppearance
+    let entryProgress: Double?
     let reduceMotion: Bool
-    @Environment(\.displayScale) private var displayScale
-    @Environment(\.gamePalette) private var palette
+    let showsWalls: Bool
     @Environment(\.locale) private var locale
     private var strings: SnakeStrings { SnakeStrings(locale: locale) }
+    @Environment(\.snakeTheme) private var theme
+    @Environment(\.immersionAmount) private var immersion
 
     var body: some View {
-        Canvas { context, size in
-            let frame = SnakeVisualGeometry.frame(
-                configuration: engine.configuration, snake: engine.snake, previousSnake: previousSnake,
-                food: engine.food, progress: progress, time: time,
-                completedMoves: engine.steps, appearance: appearance, reduceMotion: reduceMotion
-            )
-            let pitch = size.width / CGFloat(frame.columns)
-            let dotSize = max(1 / displayScale, floor(pitch * displayScale * 0.90) / displayScale)
-            let inset = (pitch - dotSize) / 2
-            var snake = Path()
-            var food = Path()
-            for y in 0..<frame.rows {
-                for x in 0..<frame.columns where frame.dots[y * frame.columns + x] != 0 {
-                    let rect = CGRect(
-                        x: ((CGFloat(x) * pitch + inset) * displayScale).rounded() / displayScale,
-                        y: ((CGFloat(y) * pitch + inset) * displayScale).rounded() / displayScale,
-                        width: dotSize, height: dotSize
-                    )
-                    if frame.dots[y * frame.columns + x] == 2 {
-                        food.addRect(rect)
-                    } else {
-                        snake.addRect(rect)
-                    }
-                }
-            }
-            if let edge = palette.detailEdge {
-                let lineWidth = 2 / displayScale
-                context.stroke(snake, with: .color(edge), lineWidth: lineWidth)
-                context.stroke(food, with: .color(edge), lineWidth: lineWidth)
-            }
-            context.fill(snake, with: .color(palette.snake))
-            context.fill(food, with: .color(palette.food))
+        let frame = SnakeVisualGeometry.frame(
+            configuration: engine.configuration, snake: engine.snake, previousSnake: previousSnake,
+            progress: progress,
+            completedMoves: engine.steps, reduceMotion: reduceMotion,
+            nextCell: engine.nextCell, entryProgress: entryProgress, entryEdge: engine.entryEdge)
+        // The Canvas is accessibility-hidden; this host retains the board's
+        // accessible label, value and measured frame for VoiceOver and UI checks.
+        ZStack {
+            SnakeMaterialBoard(frame: frame, configuration: engine.configuration, food: engine.food,
+                               theme: theme, showsWalls: showsWalls,
+                               time: time, reduceMotion: reduceMotion, immersion: immersion)
         }
-        .background(palette.background)
-        .overlay { PixelWalls(configuration: engine.configuration) }
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel(strings.format("a11y.board", boundaryDescription))
-        .accessibilityValue(strings.format("a11y.occupancy", engine.snake.count, engine.configuration.cellCount))
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel(strings.format("a11y.board", boundaryDescription))
+            .accessibilityValue(strings.format("a11y.occupancy", engine.snake.count, engine.configuration.cellCount))
     }
 
     private var boundaryDescription: String {

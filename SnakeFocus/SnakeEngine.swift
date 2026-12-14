@@ -24,6 +24,7 @@ struct SnakeConfiguration: Equatable, Sendable {
     static let firstMap = SnakeConfiguration(columns: 16, rows: 24)
     var boardCellCount: Int { columns * rows }
     var cellCount: Int { boardCellCount - walls.count }
+    var initialSnakeLength: Int { min(5, cellCount) }
 
     func boardContains(_ cell: GridCell) -> Bool {
         cell.x >= 0 && cell.x < columns && cell.y >= 0 && cell.y < rows
@@ -67,10 +68,16 @@ struct SnakeConfiguration: Equatable, Sendable {
     }
 }
 
+enum SnakeScreenCutout: Equatable, Sendable {
+    case none
+    case island
+    case notch
+}
+
 enum SnakeMap: String, CaseIterable, Identifiable, Sendable {
     case meadow
     case courtyard
-    case doubleBars
+    case fullScreen
     case staggered
     case twinRails
     case channels
@@ -81,7 +88,7 @@ enum SnakeMap: String, CaseIterable, Identifiable, Sendable {
         switch self {
         case .meadow: return "无边空场"
         case .courtyard: return "外圈围墙"
-        case .doubleBars: return "双横杠墙"
+        case .fullScreen: return "全屏沉浸"
         case .staggered: return "交错隔墙"
         case .twinRails: return "双竖围栏"
         case .channels: return "多层通道"
@@ -92,7 +99,7 @@ enum SnakeMap: String, CaseIterable, Identifiable, Sendable {
         switch self {
         case .meadow: return "16 × 24 · 无墙环绕"
         case .courtyard: return "16 × 24 · 单格外圈墙"
-        case .doubleBars: return "16 × 24 · 双横墙与角墙"
+        case .fullScreen: return "16 × 32 · 屏幕边缘封闭"
         case .staggered: return "16 × 24 · 交错横向隔墙"
         case .twinRails: return "16 × 24 · 双竖栏与侧边通道"
         case .channels: return "16 × 24 · 多层相连通道"
@@ -100,8 +107,31 @@ enum SnakeMap: String, CaseIterable, Identifiable, Sendable {
     }
 
     var configuration: SnakeConfiguration {
-        SnakeConfiguration(columns: 16, rows: 24, wrapsHorizontally: self != .courtyard,
-                           wrapsVertically: self != .courtyard && self != .twinRails, walls: wallCells)
+        if self == .fullScreen { return Self.fullScreenConfiguration(cutout: .island) }
+        return SnakeConfiguration(columns: 16, rows: 24, wrapsHorizontally: self != .courtyard,
+                                  wrapsVertically: self != .courtyard && self != .twinRails, walls: wallCells)
+    }
+
+    /// Reserve the sensor housing and the four extreme display corners.
+    static func fullScreenConfiguration(cutout: SnakeScreenCutout) -> SnakeConfiguration {
+        let columns = 16
+        let rows = 32
+        let blockedColumns: Range<Int>
+        switch cutout {
+        case .none: blockedColumns = 0..<0
+        case .island: blockedColumns = 4..<12
+        case .notch: blockedColumns = 3..<13
+        }
+        var walls = Set((0..<2).flatMap { y in blockedColumns.map { GridCell(x: $0, y: y) } })
+        if cutout != .none {
+            for y in [0, rows - 1] {
+                for x in [0, columns - 1] {
+                    walls.insert(GridCell(x: x, y: y))
+                }
+            }
+        }
+        return SnakeConfiguration(columns: columns, rows: rows, wrapsHorizontally: false,
+                                  wrapsVertically: false, walls: walls)
     }
 
     private var wallCells: Set<GridCell> {
@@ -110,14 +140,11 @@ enum SnakeMap: String, CaseIterable, Identifiable, Sendable {
             for y in ys { for x in xs { cells.insert(GridCell(x: x, y: y)) } }
         }
         switch self {
-        case .meadow:
+        case .meadow, .fullScreen:
             break
         case .courtyard:
             fill(0...15, 0...0); fill(0...15, 23...23)
             fill(0...0, 1...22); fill(15...15, 1...22)
-        case .doubleBars:
-            fill(2...13, 6...7); fill(2...13, 16...17)
-            for x in [0, 14] { for y in [0, 22] { fill(x...(x + 1), y...(y + 1)) } }
         case .staggered:
             fill(0...9, 4...5); fill(6...15, 10...11); fill(0...9, 16...17)
         case .twinRails:
@@ -133,19 +160,59 @@ enum SnakeMap: String, CaseIterable, Identifiable, Sendable {
     }
 }
 
+/// The logical edge that appears on the left after the board is rotated.
+enum SnakeEntryEdge: Sendable {
+    case left, right, top, bottom
+
+    var inward: GridCell {
+        switch self {
+        case .left:   return GridCell(x: 1, y: 0)
+        case .right:  return GridCell(x: -1, y: 0)
+        case .top:    return GridCell(x: 0, y: 1)
+        case .bottom: return GridCell(x: 0, y: -1)
+        }
+    }
+
+    /// Enter on a physical lane, without resolving a wrapping seam. The
+    /// courtyard rim and the landscape camera cutout can cover the first cells.
+    fileprivate func entrances(in map: SnakeConfiguration, random: inout SnakeRandom) -> [GridCell] {
+        let horizontal = inward.x != 0
+        let lanes = horizontal ? map.rows : map.columns
+        let depth = horizontal ? map.columns : map.rows
+        var result: [GridCell] = []
+        for offset in 0..<min(3, (lanes + 1) / 2) {
+            let lower = (lanes - 1) / 2 - offset
+            let upper = lanes / 2 + offset
+            let pair = random.integer(lessThan: 2) == 0 ? [lower, upper] : [upper, lower]
+            for lane in pair {
+                for step in 0..<depth {
+                    let distance = self == .left || self == .top ? step : depth - 1 - step
+                    let cell = horizontal ? GridCell(x: distance, y: lane) : GridCell(x: lane, y: distance)
+                    if map.contains(cell) {
+                        result.append(cell)
+                        break
+                    }
+                }
+            }
+        }
+        return result
+    }
+}
+
 enum SnakePhase: Equatable, Sendable {
     case playing
     case filled
     case collision
 }
 
-/// A deterministic game whose cycles span playable cells only. Obstacle maps
-/// are connected unions of 2×2 tiles; joining their small cycles along a tree
-/// supplies a Hamiltonian cycle without solving an unbounded path search.
+/// A deterministic game whose cycles span playable cells only. Joining small
+/// tile cycles, with side rings for screen cutouts, supplies a Hamiltonian
+/// cycle without solving an unbounded path search.
 
 struct SnakeEngine: Sendable {
     let configuration: SnakeConfiguration
     let seed: UInt64
+    let entryEdge: SnakeEntryEdge
     private(set) var cycle: [GridCell]
     private(set) var cycleReplans = 0
     private(set) var replanAttempts = 0
@@ -161,27 +228,27 @@ struct SnakeEngine: Sendable {
     private var random: SnakeRandom
 
     init(configuration: SnakeConfiguration = .firstMap,
-         seed: UInt64 = UInt64.random(in: UInt64.min...UInt64.max)) {
+         seed: UInt64 = UInt64.random(in: UInt64.min...UInt64.max),
+         entryEdge: SnakeEntryEdge = .left) {
         precondition(configuration.columns >= 2 && configuration.rows >= 2,
                      "Snake maps need at least two cells on each axis.")
         precondition(configuration.columns.isMultiple(of: 2) || configuration.rows.isMultiple(of: 2),
                      "The Hamiltonian map needs at least one even dimension.")
         self.configuration = configuration
         self.seed = seed
+        self.entryEdge = entryEdge
         var generator = SnakeRandom(seed: seed)
         precondition(configuration.cellCount >= 4, "Snake maps need at least four playable cells.")
-        var route = SnakeCycleGraph.initialCycle(configuration: configuration, random: &generator)
-        if generator.integer(lessThan: 2) == 0 { route.reverse() }
-        // Rotating the cycle also varies the starting head relative to the seams.
-        let start = generator.integer(lessThan: route.count)
-        route = Array(route[start...] + route[..<start])
-        cycle = route
+        let route = SnakeCycleGraph.initialCycle(configuration: configuration, random: &generator)
         var lookup = [Int](repeating: -1, count: configuration.boardCellCount)
         for (index, cell) in route.enumerated() {
             lookup[cell.y * configuration.columns + cell.x] = index
         }
-        indices = lookup
-        snake = Array(route.prefix(4).reversed())
+        let entry = Self.opening(on: configuration, edge: entryEdge, cycle: route,
+                                 indices: lookup, random: &generator)
+        cycle = entry.reversed ? Array(route.reversed()) : route
+        indices = entry.reversed ? lookup.map { $0 < 0 ? -1 : route.count - 1 - $0 } : lookup
+        snake = Array(entry.path.reversed())
         occupied = Set(snake)
         random = generator
         food = nil
@@ -190,6 +257,58 @@ struct SnakeEngine: Sendable {
         } else {
             placeFood()
         }
+    }
+
+    /// A legal opening may skip cells on the cycle, just as a regular move
+    /// may take a shortcut. Measure ranks from the tail in either direction
+    /// so every segment advances on the cycle without overtaking the tail.
+    private static func opening(on map: SnakeConfiguration, edge: SnakeEntryEdge, cycle: [GridCell],
+                                indices: [Int], random: inout SnakeRandom) -> (path: [GridCell], reversed: Bool) {
+        let length = map.initialSnakeLength
+        let forward = edge.inward
+        let starts = edge.entrances(in: map, random: &random)
+        let side = random.integer(lessThan: 2) == 0 ? 1 : -1
+        func index(_ cell: GridCell) -> Int { indices[cell.y * map.columns + cell.x] }
+
+        var fallback: ([GridCell], Bool)?
+        // Prefer a long inward stroke. A single bend lets the head follow
+        // the short entrance corridors between walls or around a side ring.
+        for run in stride(from: length - 1, through: 2, by: -1) {
+            for tail in starts {
+                let origin = index(tail)
+                let turns = run == length - 1 ? [0] : [side, -side]
+                for turn in turns {
+                    var path = [tail]
+                    var previous = 0
+                    var reversed = false
+                    for step in 1..<length {
+                        let depth = min(step, run)
+                        let offset = (step - depth) * turn
+                        let cell = GridCell(x: tail.x + depth * forward.x - offset * forward.y,
+                                            y: tail.y + depth * forward.y + offset * forward.x)
+                        guard map.contains(cell) else { break }
+                        let rank = (index(cell) - origin + cycle.count) % cycle.count
+                        if step == 2 { reversed = rank < previous }
+                        guard (rank < previous) == reversed else { break }
+                        path.append(cell)
+                        previous = rank
+                    }
+                    if path.count == length { return (path, reversed) }
+                    // Three consecutive inward cells determine a unique
+                    // orientation. If a single bend cannot fit, continue on
+                    // the cycle itself from there, staying clear of the seam.
+                    if fallback == nil, path.count >= 3 {
+                        let prefix = path.prefix(3)
+                        let start = index(path[2])
+                        let stride = reversed ? -1 : 1
+                        let rest = (1...(length - 3)).map { cycle[(start + stride * $0 + cycle.count) % cycle.count] }
+                        if !rest.contains(where: prefix.contains) { fallback = (prefix + rest, reversed) }
+                    }
+                }
+            }
+        }
+        // Tiny or irregular test boards may not have an inward corridor.
+        return fallback ?? (Array(cycle.prefix(length)), false)
     }
 
     func cycleIndex(of cell: GridCell) -> Int {
@@ -354,6 +473,10 @@ private struct SnakeCycleGraph {
 
     init(cycle: [GridCell], configuration: SnakeConfiguration) {
         self.init(configuration: configuration)
+        insertCycle(cycle)
+    }
+
+    private mutating func insertCycle(_ cycle: [GridCell]) {
         let length = cycle.count
         for index in cycle.indices {
             let cell = cycle[index]
@@ -379,8 +502,51 @@ private struct SnakeCycleGraph {
                 return joinTiles(tiles, configuration: configuration, random: &random)
             }
         }
+        if configuration == SnakeMap.fullScreenConfiguration(cutout: .island)
+            || configuration == SnakeMap.fullScreenConfiguration(cutout: .notch) {
+            return screenCutoutCycle(configuration, random: &random)
+        }
         precondition(configuration.walls.isEmpty, "Obstacle maps must be connected unions of whole 2×2 tiles.")
         return rectangleCycle(configuration, random: &random)
+    }
+
+    /// Two side rings skirt the sensor and clipped corners. Their inner seams
+    /// have vertical edges on each even row that can join the tiled center.
+    private static func screenCutoutCycle(_ map: SnakeConfiguration, random: inout SnakeRandom) -> [GridCell] {
+        let outer = (0..<map.rows).flatMap { y -> [GridCell] in
+            let edge = GridCell(x: 0, y: y)
+            let inside = GridCell(x: 1, y: y)
+            if y == 0 || y == map.rows - 1 { return [inside] }
+            return y.isMultiple(of: 2) ? [edge, inside] : [inside, edge]
+        }
+        let inner = (0..<map.rows).flatMap { y -> [GridCell] in
+            let outside = GridCell(x: 2, y: y)
+            let seam = GridCell(x: 3, y: y)
+            if map.isWall(seam) { return [outside] }
+            return y.isMultiple(of: 2) ? [outside, seam] : [seam, outside]
+        }
+        let left = outer + inner.reversed()
+        let right = left.map { GridCell(x: map.columns - 1 - $0.x, y: $0.y) }
+        let center = SnakeConfiguration(columns: map.columns - 8, rows: map.rows - 2,
+                                        wrapsHorizontally: false, wrapsVertically: false)
+        let middle = initialCycle(configuration: center, random: &random).map { GridCell(x: $0.x + 4, y: $0.y + 2) }
+        var graph = SnakeCycleGraph(cycle: middle, configuration: map)
+        graph.insertCycle(left)
+        graph.insertCycle(right)
+
+        func verticalEdge(x: Int, y: Int) -> (Int, Int) {
+            let id = y * map.columns + x
+            return (id, id + map.columns)
+        }
+        let leftRow = 2 + 2 * random.integer(lessThan: center.rows / 2)
+        let rightRow = 2 + 2 * random.integer(lessThan: center.rows / 2)
+        graph.join(verticalEdge(x: 3, y: leftRow), verticalEdge(x: 4, y: leftRow))
+        graph.join(verticalEdge(x: map.columns - 5, y: rightRow), verticalEdge(x: map.columns - 4, y: rightRow))
+        let start = left[0]
+        guard let walk = graph.walk(start: start.y * map.columns + start.x) else {
+            preconditionFailure("Screen cutout rings must form one spanning cycle.")
+        }
+        return walk.order.map { graph.cell($0) }
     }
 
     private static func tilePartition(_ map: SnakeConfiguration, x parityX: Int, y parityY: Int) -> [Tile]? {
